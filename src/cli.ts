@@ -20,7 +20,7 @@ export function buildProgram() {
     .option("--interval <seconds>", "minimum difference between commits to analyze", parseInt, 7 * 24 * 60 * 60)
     .option("--ignore <pattern>", "file pattern to ignore; can be repeated", collect, [])
     .option("--only <pattern>", "file pattern to include; can be repeated", collect, [])
-    .option("--outdir <dir>", "output directory", ".")
+    .option("--outdir <dir>", "output directory", ".theseus")
     .option("--branch <branch>", "branch/ref to track", "master")
     .option("--ignore-whitespace", "ignore whitespace changes when running git blame", false)
     .option("--all-filetypes", "include all files", false)
@@ -36,7 +36,7 @@ export function buildProgram() {
     .command("survival-plot")
     .description("Create an SVG survival plot from survival.json files")
     .argument("<input_fns...>", "survival JSON files")
-    .option("--outfile <file>", "output SVG", "survival_plot.svg")
+    .option("--outfile <file>", "output SVG", ".theseus/survival_plot.svg")
     .option("--years <years>", "years on x axis", parseFloat, 5)
     .option("--exp-fit", "accepted for CLI compatibility; not yet rendered", false)
     .action((inputs, options) => survivalPlot({ ...options, inputs }));
@@ -53,7 +53,7 @@ function addPlotCommand(program: Command, name: string, action: (opts: any) => P
     .command(name)
     .description(`Create an SVG ${name.replace("-", " ")}`)
     .argument("<input_fn>", "input JSON")
-    .option("--outfile <file>", "output SVG", `${name}.svg`)
+    .option("--outfile <file>", "output SVG", `.theseus/${name}.svg`)
     .option("--max-n <count>", "maximum series", parseInt, 20);
   if (normalize) cmd.addOption(new Option("--normalize", "normalize to 100%").default(false));
   cmd.action((input, options) => action({ ...options, input }));

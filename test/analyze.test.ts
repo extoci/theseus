@@ -53,6 +53,22 @@ test("plot commands write SVG files", async () => {
   expect(await fs.readFile(survival, "utf8")).toContain("lines still present");
 });
 
+test("analyze defaults output into .theseus", async () => {
+  const repo = path.join(tmp, "repo");
+  await makeRepo(repo);
+
+  const cwd = process.cwd();
+  process.chdir(tmp);
+  try {
+    await analyze({ repoDir: repo, branch: "main", interval: 1, procs: 1, quiet: true });
+  } finally {
+    process.chdir(cwd);
+  }
+
+  expect(await fileExists(path.join(tmp, ".theseus", "cohorts.json"))).toBe(true);
+  expect(await fileExists(path.join(tmp, ".theseus", "survival.json"))).toBe(true);
+});
+
 test("commander exposes the expected command surface", () => {
   const help = buildProgram().helpInformation();
   expect(help).toContain("analyze");
@@ -60,6 +76,15 @@ test("commander exposes the expected command surface", () => {
   expect(help).toContain("line-plot");
   expect(help).toContain("survival-plot");
 });
+
+async function fileExists(file: string) {
+  try {
+    await fs.access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function makeRepo(repo: string) {
   await fs.mkdir(repo, { recursive: true });

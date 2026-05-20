@@ -14,7 +14,7 @@ const defaultAnalyzeOptions: AnalyzeOptions = {
   interval: 7 * 24 * 60 * 60,
   ignore: [],
   only: [],
-  outdir: ".",
+  outdir: ".theseus",
   branch: "master",
   ignoreWhitespace: false,
   allFiletypes: false,
