@@ -1,0 +1,33 @@
+{
+  "name": "git-of-theseus",
+  "version": "0.1.0",
+  "description": "TypeScript/Bun port of git-of-theseus",
+  "module": "index.ts",
+  "type": "module",
+  "bin": {
+    "git-of-theseus": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/picomatch": "^4.0.3",
+    "@types/prompts": "^2.4.9",
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "commander": "^14.0.3",
+    "isomorphic-git": "^1.38.1",
+    "picomatch": "^4.0.4",
+    "prompts": "^2.4.2"
+  }
+}
