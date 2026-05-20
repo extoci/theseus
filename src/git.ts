@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
+import os from "node:os";
 import fs from "node:fs/promises";
 import git from "isomorphic-git";
 
@@ -24,7 +25,21 @@ export type BlameLine = {
 };
 
 export async function resolveRepoDir(repoDir: string): Promise<string> {
-  return path.resolve(repoDir);
+  const expanded = expandHome(repoDir);
+  const resolved = path.resolve(expanded);
+  try {
+    return await fs.realpath(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+export async function assertGitRepo(repoDir: string): Promise<void> {
+  try {
+    await runGit(repoDir, ["rev-parse", "--show-toplevel"]);
+  } catch {
+    throw new Error(`Not a git repository: ${repoDir}`);
+  }
 }
 
 export async function listCommits(repoDir: string, branch: string): Promise<CommitInfo[]> {
@@ -108,4 +123,10 @@ export function runGit(cwd: string, args: string[]): Promise<string> {
       else reject(new Error(`git ${args.join(" ")} failed with code ${code}: ${stderr.trim()}`));
     });
   });
+}
+
+function expandHome(input: string) {
+  if (input === "~") return os.homedir();
+  if (input.startsWith("~/")) return path.join(os.homedir(), input.slice(2));
+  return input;
 }

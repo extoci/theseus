@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { analyze } from "../src/analyze";
 import { buildProgram } from "../src/cli";
-import { runGit } from "../src/git";
+import { resolveRepoDir, runGit } from "../src/git";
 import { linePlot, stackPlot, survivalPlot } from "../src/svg";
 
 let tmp = "";
@@ -67,6 +67,17 @@ test("analyze defaults output into .theseus", async () => {
 
   expect(await fileExists(path.join(tmp, ".theseus", "cohorts.json"))).toBe(true);
   expect(await fileExists(path.join(tmp, ".theseus", "survival.json"))).toBe(true);
+});
+
+test("repo paths expand a leading tilde", async () => {
+  expect(await resolveRepoDir("~")).toBe(await fs.realpath(os.homedir()));
+});
+
+test("analyze reports a friendly error for non-repositories", async () => {
+  const notRepo = path.join(tmp, "not-repo");
+  await fs.mkdir(notRepo);
+
+  await expect(analyze({ repoDir: notRepo, quiet: true })).rejects.toThrow("Not a git repository");
 });
 
 test("commander exposes the expected command surface", () => {

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import picomatch from "picomatch";
 import { codeExtensions } from "./filetypes";
-import { blameFile, currentBranch, listCommits, listTree, resolveRepoDir, writeCommitGraph } from "./git";
+import { assertGitRepo, blameFile, currentBranch, listCommits, listTree, resolveRepoDir, writeCommitGraph } from "./git";
 import type { AnalyzeOptions, SeriesJson, SurvivalJson } from "./types";
 
 type Key = "cohort" | "ext" | "author" | "dir" | "domain" | "sha";
@@ -26,6 +26,7 @@ const defaultAnalyzeOptions: AnalyzeOptions = {
 export async function analyze(options: Partial<AnalyzeOptions> & { repoDir: string }) {
   const opts = { ...defaultAnalyzeOptions, ...options };
   const repoDir = await resolveRepoDir(opts.repoDir);
+  await assertGitRepo(repoDir);
   const outdir = path.resolve(opts.outdir);
   await fs.mkdir(outdir, { recursive: true });
   if (opts.opt) await writeCommitGraph(repoDir);
@@ -33,8 +34,15 @@ export async function analyze(options: Partial<AnalyzeOptions> & { repoDir: stri
   let branch = opts.branch;
   let commits = await tryListCommits(repoDir, branch);
   if (!commits.length) {
-    branch = await currentBranch(repoDir);
-    commits = await listCommits(repoDir, branch);
+    const fallbackBranch = await currentBranch(repoDir);
+    if (fallbackBranch !== branch && !opts.quiet) {
+      console.warn(`Branch/ref "${branch}" was not found. Falling back to "${fallbackBranch}".`);
+    }
+    branch = fallbackBranch;
+    commits = await tryListCommits(repoDir, branch);
+  }
+  if (!commits.length) {
+    throw new Error(`Could not find commits for branch/ref "${opts.branch}" in ${repoDir}.`);
   }
   const newestToOldest = commits;
   const oldestToNewest = sampleCommits(newestToOldest, opts.interval).reverse();

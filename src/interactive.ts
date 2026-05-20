@@ -3,8 +3,42 @@ import path from "node:path";
 import { analyze } from "./analyze";
 import { linePlot, stackPlot, survivalPlot } from "./svg";
 
+type AnalyzeAnswers = {
+  repoDir: string;
+  outdir: string;
+  branch: string;
+  interval: number;
+  procs: number;
+  allFiletypes: boolean;
+  ignoreWhitespace: boolean;
+};
+
+type PlotAnswers = {
+  input: string;
+  outfile: string;
+  maxN: number;
+  normalize: boolean;
+};
+
+type SurvivalAnswers = {
+  inputs: string[];
+  outfile: string;
+  years: number;
+};
+
+type PostAnalyzePlotAnswers = {
+  plots: string[];
+};
+
+export class PromptCancelledError extends Error {
+  constructor() {
+    super("Cancelled.");
+    this.name = "PromptCancelledError";
+  }
+}
+
 export async function runInteractive() {
-  const { action } = await prompts({
+  const { action } = await ask({
     type: "select",
     name: "action",
     message: "What do you want to do?",
@@ -16,8 +50,10 @@ export async function runInteractive() {
     ],
   });
 
+  if (!action) return;
+
   if (action === "analyze") {
-    const answers = await prompts([
+    const answers = await ask<AnalyzeAnswers>([
       { type: "text", name: "repoDir", message: "Repository path", initial: "." },
       { type: "text", name: "outdir", message: "Output directory", initial: ".theseus" },
       { type: "text", name: "branch", message: "Branch/ref", initial: "master" },
@@ -31,7 +67,7 @@ export async function runInteractive() {
   }
 
   if (action === "stack" || action === "line") {
-    const answers = await prompts([
+    const answers = await ask<PlotAnswers>([
       { type: "text", name: "input", message: "Input JSON", initial: path.join(".theseus", action === "stack" ? "cohorts.json" : "authors.json") },
       { type: "text", name: "outfile", message: "Output SVG", initial: path.join(".theseus", `${action}_plot.svg`) },
       { type: "number", name: "maxN", message: "Maximum series", initial: 20 },
@@ -42,7 +78,7 @@ export async function runInteractive() {
   }
 
   if (action === "survival") {
-    const answers = await prompts([
+    const answers = await ask<SurvivalAnswers>([
       { type: "list", name: "inputs", message: "Survival JSON files", initial: path.join(".theseus", "survival.json") },
       { type: "text", name: "outfile", message: "Output SVG", initial: path.join(".theseus", "survival_plot.svg") },
       { type: "number", name: "years", message: "Years on x axis", initial: 5 },
@@ -52,7 +88,7 @@ export async function runInteractive() {
 }
 
 async function promptForPostAnalyzePlots(outdir: string) {
-  const { plots } = await prompts({
+  const { plots } = await ask<PostAnalyzePlotAnswers>({
     type: "multiselect",
     name: "plots",
     message: "Analysis complete. Create plots now?",
@@ -90,4 +126,12 @@ async function promptForPostAnalyzePlots(outdir: string) {
       expFit: false,
     });
   }
+}
+
+function ask<T extends Record<string, unknown>>(questions: Parameters<typeof prompts>[0]) {
+  return prompts(questions, {
+    onCancel: () => {
+      throw new PromptCancelledError();
+    },
+  }) as Promise<T>;
 }

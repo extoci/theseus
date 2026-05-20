@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { Command, Option } from "commander";
 import { analyze } from "./analyze";
-import { runInteractive } from "./interactive";
+import { PromptCancelledError, runInteractive } from "./interactive";
 import { linePlot, stackPlot, survivalPlot } from "./svg";
 
 export function buildProgram() {
@@ -45,7 +45,21 @@ export function buildProgram() {
 }
 
 export async function main() {
-  await buildProgram().parseAsync();
+  try {
+    await buildProgram().parseAsync();
+  } catch (error) {
+    if (error instanceof PromptCancelledError) {
+      console.log("\nCancelled.");
+      process.exitCode = 130;
+      return;
+    }
+    if (error instanceof Error) {
+      console.error(`\nError: ${error.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
 }
 
 function addPlotCommand(program: Command, name: string, action: (opts: any) => Promise<void>, normalize: boolean) {
