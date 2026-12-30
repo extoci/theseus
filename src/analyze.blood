@@ -3,7 +3,7 @@ namespace theseus
 @derive(std.Json)
 priv struct Series { y: Vec<Vec<u64>>, ts: Vec<str>, labels: Vec<str> }
 
-priv fn snapshot(repo: str, commit: Commit, o: Options, mut previous: Map<str,Attribution>)
+priv fn snapshot(repo: str, blame: str, commit: Commit, o: Options, mut previous: Map<str,Attribution>)
     -> Map<str,Attribution> needs { std.sys.Process } fails { Error, std.sys.IoError } {
     let entries = files(repo, commit.sha, o)?
     let result = Map.new<str,Attribution>()
@@ -22,7 +22,7 @@ priv fn snapshot(repo: str, commit: Commit, o: Options, mut previous: Map<str,At
         args.push(commit.sha.clone())
         args.push("--")
         args.push(file.path.clone())
-        jobs.push(git(repo, args))
+        jobs.push(command_in(repo, blame, args))
         pending.push(i)
     }
     let outputs = std.sys.run_batch(jobs, o.procs)?
@@ -57,6 +57,7 @@ priv fn analyze(o: Options) needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
         repo = "$home${repo[1..repo.len()]}"
     }
     if o.opt { let _ = execute(git(repo, ["commit-graph","write","--reachable","--changed-paths"]))? }
+    let blame = blame_program(o)?
     let commits = history(repo, o)?
     if commits.is_empty() { fail Error { message: "no commits in $repo" } }
     let index = Map.new<str,u64>()
@@ -90,7 +91,7 @@ priv fn analyze(o: Options) needs { std.sys.Env, std.sys.Stdio, std.sys.Process,
         if !o.quiet { std.sys.Stdio.write_out("Analyzing ${dates.len()}/${selected.len()} ${c.sha[0..12]}\n")? }
         // Identical blobs may have different origins across merges or a delete/re-add.
         if c.parent != prior { previous = Map.new() }
-        previous = snapshot(repo, c, o, mut previous)?
+        previous = snapshot(repo, blame, c, o, mut previous)?
         prior = c.sha.clone()
         let counts = Map.new<str,u64>()
         let origins = Map.new<str,u64>()

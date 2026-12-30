@@ -32,3 +32,25 @@ grep -F '"labels":[]' .theseus/exts.json
 printf '1\nrepo\noutput\nmain\n0\n1\ny\nn\n123\n' | "$bin"
 test -s output/stack_plot.svg && test -s output/authors_plot.svg && test -s output/survival_plot.svg
 grep -F '.txt' output/exts.json
+
+# A side-by-side installation handles blame only. Git still reads the history.
+mkdir tools
+cat >tools/theseus-bit <<'SH'
+#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'git version 2.47.3 (bit test)'; exit 0; fi
+test "$1" = blame && test "$2" = --incremental && test "$3" != -w || exit 1
+touch "$TRACE"
+exec git "$@"
+SH
+chmod +x tools/theseus-bit
+export TRACE="$tmp/used-bit" PATH="$tmp/tools:$PATH"
+unset THESEUS_BIT
+"$bin" analyze repo --branch main --quiet --outdir auto
+test -f "$TRACE"
+rm "$TRACE"
+THESEUS_BIT=0 "$bin" analyze repo --branch main --quiet --outdir stock
+"$bin" analyze repo --branch main --quiet --ignore-whitespace --outdir whitespace
+test ! -f "$TRACE"
+diff -r stock auto
+diff -r stock whitespace

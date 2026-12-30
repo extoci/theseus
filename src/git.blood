@@ -5,7 +5,31 @@ priv struct File { path: str, blob: str, ext: str, dir: str }
 priv struct Attribution { blob: str, dir: str, ext: str, counts: Map<str, u64> }
 
 priv fn git(repo: str, args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command("git")
+    command_in(repo, "git", args)
+}
+
+// Resolve once, before running commands in a different working directory.
+// "bit" is also the name of an unrelated package manager.
+priv fn blame_program(o: Options) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    if o.whitespace { return "git" }
+    let configured = std.sys.Env.var("THESEUS_BIT")
+    let name = configured ?? "theseus-bit"
+    if name == "0" { return "git" }
+    if name.contains("/") && !std.path.is_abs(name) {
+        fail Error { message: "THESEUS_BIT must be an absolute path or a command on PATH" }
+    }
+    if std.sys.which(name, .BinaryOnly) is .Some(path) {
+        let version = try { execute(command_in(".", path, ["--version"]))? } catch {
+            std.sys.IoError { .. } | Error { .. } => "unavailable",
+        }
+        if version.starts_with("git version ") && version.contains(" (bit ") { return path }
+    }
+    if configured.is_some() { fail Error { message: "cannot find or verify Bit at $name" } }
+    "git"
+}
+
+priv fn command_in(repo: str, program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
     std.sys.in_dir(mut cmd, repo)
     for arg in args { std.sys.arg(mut cmd, arg) }
     cmd

@@ -19,6 +19,19 @@ it will ask what repo you want to analyze, write the data into `.theseus/`, then
 - `git` installed and available in your `PATH`
 - the target repo needs to have actual commits, because this is powered by git history/blame
 
+## optional faster blame on linux
+
+[bit](https://github.com/maria-rcks/bit) supports incremental blame from [1ba9257](https://github.com/maria-rcks/bit/commit/1ba92572036e850be096ce355c567ebe5cf17bb0) onward. build it separately and point theseus at its binary:
+
+```sh
+export THESEUS_BIT="$HOME/code/bit/dist/git"
+./git-of-theseus analyze ~/code/my-repo --branch main
+```
+
+or install that binary as `theseus-bit` on your `PATH` for automatic detection. both work in interactive mode too. an explicit path must be absolute. theseus checks the version string once and reports a bad explicit setting.
+
+keep git installed. it handles history, tree listings and `--ignore-whitespace`. bit hands unsupported blame requests back to git. set `THESEUS_BIT=0` to skip detection and use the normal `git` command for everything.
+
 ## what it makes
 analysis writes json files into `.theseus/` by default:
 
