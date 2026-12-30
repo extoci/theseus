@@ -1,0 +1,120 @@
+namespace theseus
+
+priv struct Commit { sha: str, parent: str, time: u64, iso: str, author: str, domain: str, cohort: str }
+priv struct File { path: str, blob: str, ext: str, dir: str }
+priv struct Attribution { blob: str, dir: str, ext: str, counts: Map<str, u64> }
+
+priv fn git(repo: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, repo)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd
+}
+
+priv fn execute(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let results = std.sys.run_batch([cmd.clone()], 1)?
+    let result = results[0]
+    if result.status != (.Code { code: 0 }) { fail Error { message: result.stderr.trim() } }
+    result.stdout.clone()
+}
+
+priv fn history(repo: str, o: Options) -> Vec<Commit> needs { std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let ref = try {
+        execute(git(repo, ["rev-parse", "--verify", "--end-of-options", "${o.branch}^{commit}"]))?.trim()
+    } catch {
+        Error { .. } => {
+            if !o.quiet { std.sys.Stdio.eprintln("Ref ${o.branch} not found, trying HEAD") }
+            "HEAD"
+        },
+        _ => ?,
+    }
+    let raw = execute(git(repo, ["log", "-z", "--format=%H%x00%P%x00%ct%x00%an%x00%ae", ref, "--"]))?
+    let fields = raw.split("\x00")
+    let commits: Vec<Commit> = []
+    for n in 0..(fields.len() / 5) {
+        let i = n * 5
+        let time = number(fields[i + 2])?
+        if time > 9223372036 { fail Error { message: "commit date out of range" } }
+        let date = std.time.utc(std.time.Timestamp { ns: time.to_i64() * 1000000000 })
+        let iso = std.time.format_civil(date, "%Y-%m-%dT%H:%M:%S.000Z")
+        let mail = fields[i + 4].split("@")
+        let domain = if mail.len() > 1 { mail[mail.len()-1].clone() } else { "" }
+        commits.push(Commit {
+            sha: fields[i].clone(), parent: fields[i + 1].clone(), time, iso,
+            author: fields[i + 3].clone(), domain, cohort: std.time.format_civil(date, o.cohort),
+        })
+    }
+    commits
+}
+
+// Rolling prefix matches keep repeated stars bounded, including **/ with zero directories.
+priv fn matches(pattern: str, path: str) -> bool {
+    let row = Vec.filled<bool>(path.len() + 1, false)
+    row[0] = true
+    loop (i: u64 = 0) {
+        if i >= pattern.len() { break }
+        let c = pattern.byte(i)
+        if c == 42 {
+            let deep = i + 1 < pattern.len() && pattern.byte(i + 1) == 42
+            let dirs = deep && i + 2 < pattern.len() && pattern.byte(i + 2) == 47
+            let active = false
+            for j in 0..path.len() {
+                active = (active || row[j]) && (deep || path.byte(j) != 47)
+                row[j + 1] = row[j + 1] || (active && (!dirs || path.byte(j) == 47))
+            }
+            continue(i + (if dirs { 3 } else if deep { 2 } else { 1 }))
+        }
+        for k in 0..path.len() {
+            let j = path.len() - k
+            let b = path.byte(j - 1)
+            row[j] = row[j - 1] && (if c == 63 { b != 47 } else { c == b })
+        }
+        row[0] = false
+        continue(i + 1)
+    }
+    row[path.len()]
+}
+
+priv fn accepts(o: Options, path: str) -> bool {
+    for pattern in o.ignore { if matches(pattern, path) { return false } }
+    for pattern in o.only { if matches(pattern, path) { return true } }
+    o.only.is_empty()
+}
+
+priv fn files(repo: str, sha: str, o: Options) -> Vec<File> needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let extensions: Vec<str> = [".asm", ".bash", ".c", ".cc", ".clj", ".cljs", ".cpp", ".cs", ".css", ".dart", ".ex", ".exs", ".fs", ".go", ".h", ".hpp", ".hs", ".html", ".java", ".js", ".jsx", ".kt", ".kts", ".lua", ".m", ".mm", ".php", ".pl", ".pm", ".py", ".rb", ".rs", ".scala", ".scss", ".sh", ".sql", ".swift", ".ts", ".tsx", ".vim", ".vue", ".zig", ".blood"]
+    let tree = execute(git(repo, ["ls-tree", "-rz", "--full-tree", sha.clone()]))?
+    let result: Vec<File> = []
+    for entry in tree.split("\x00") {
+        if entry.is_empty() { continue }
+        let parts = std.text.split_once(entry, "\t") ?? continue
+        let meta = parts.before.split(" ")
+        if meta.len() != 3 || meta[1] != "blob" { continue }
+        let path = parts.after
+        let suffix = std.path.extension(path) ?? ""
+        let ext = if suffix.is_empty() { "" } else { ".$suffix" }
+        if (!o.all && !extensions.contains(ext)) || !accepts(o, path) { continue }
+        let dir = if path.contains("/") { "${path.split("/")[0]}/" } else { "" }
+        result.push(File { path, ext, dir, blob: meta[2].clone() })
+    }
+    result
+}
+
+priv fn add(mut counts: Map<str,u64>, key: str, count: u64) {
+    let total = (counts.get(key) ?? 0) + count
+    counts.insert(key.clone(), total)
+}
+
+// Incremental blame gives one header per contiguous run, without source lines.
+priv fn attribute(file: File, output: std.sys.Output) -> Attribution fails { Error } {
+    if output.status != (.Code { code: 0 }) { fail Error { message: "${file.path}: ${output.stderr}" } }
+    let counts = Map.new<str,u64>()
+    for line in output.stdout.lines() {
+        if line.len() < 41 || !std.text.is_ascii_hexdigit(line.byte(0)) { continue }
+        let fields = line.split(" ")
+        if fields.len() == 4 && (fields[0].len() == 40 || fields[0].len() == 64) {
+            add(mut counts, fields[0], number(fields[3])?)
+        }
+    }
+    Attribution { blob: file.blob.clone(), dir: file.dir.clone(), ext: file.ext.clone(), counts }
+}

@@ -1,21 +1,21 @@
-# git-of-theseus 
-(a typescript port of [Erik Bernhardsson's git-of-theseus](https://github.com/erikbern/git-of-theseus))
+# git-of-theseus
 
-this port only exists because i really, really dislike python and i wanted to run git-of-theseus.
+a [blood](https://blood-lang.org/) port of [Erik Bernhardsson's git-of-theseus](https://github.com/erikbern/git-of-theseus). see which parts of your repo survive over time.
 
-## usage
-run with [bun](https://bun.com):
+## build
+
+with blood 0.0.28 and clang installed:
 
 ```sh
-bunx git-of-theseus
+BLOOD_JOBS=1 blood build theseus.main --release --opt z --lto full -o git-of-theseus
+./git-of-theseus
 ```
 
-to launch the interactive cli
+the binary needs git on your path. running it without arguments opens the interactive cli.
 
 it will ask what repo you want to analyze, write the data into `.theseus/`, then ask if you want plots from the data it just made.
 
 ## requirements
-- [bun](https://bun.com) installed
 - `git` installed and available in your `PATH`
 - the target repo needs to have actual commits, because this is powered by git history/blame
 
@@ -35,16 +35,16 @@ plots are svg files, also in `.theseus/` by default.
 interactive mode is the intended path:
 
 ```sh
-bunx git-of-theseus
+./git-of-theseus
 ```
 
 scriptable commands exist too:
 
 ```sh
-bunx git-of-theseus analyze ~/code/my-repo --branch main
-bunx git-of-theseus stack-plot .theseus/cohorts.json --outfile .theseus/stack_plot.svg
-bunx git-of-theseus line-plot .theseus/authors.json --normalize --outfile .theseus/authors.svg
-bunx git-of-theseus survival-plot .theseus/survival.json --outfile .theseus/survival.svg
+./git-of-theseus analyze ~/code/my-repo --branch main
+./git-of-theseus stack-plot .theseus/cohorts.json --outfile .theseus/stack_plot.svg
+./git-of-theseus line-plot .theseus/authors.json --normalize --outfile .theseus/authors.svg
+./git-of-theseus survival-plot .theseus/survival.json --outfile .theseus/survival.svg
 ```
 
 ## useful flags
@@ -61,25 +61,25 @@ bunx git-of-theseus survival-plot .theseus/survival.json --outfile .theseus/surv
 analyze a repo and use the interactive plot prompt:
 
 ```sh
-bunx git-of-theseus
+./git-of-theseus
 ```
 
 analyze another repo from here:
 
 ```sh
-bunx git-of-theseus analyze ~/code/my-repo --branch main
+./git-of-theseus analyze ~/code/my-repo --branch main
 ```
 
 only look at source files in one directory:
 
 ```sh
-bunx git-of-theseus analyze ~/code/my-repo --branch main --only 'src/**'
+./git-of-theseus analyze ~/code/my-repo --branch main --only 'src/**'
 ```
 
 make an author share plot after analysis:
 
 ```sh
-bunx git-of-theseus line-plot .theseus/authors.json --normalize --outfile .theseus/authors.svg
+./git-of-theseus line-plot .theseus/authors.json --normalize --outfile .theseus/authors.svg
 ```
 
 ## troubleshooting
@@ -92,8 +92,20 @@ bunx git-of-theseus line-plot .theseus/authors.json --normalize --outfile .these
 - plots look empty
   make sure the analyzed files matched the default code extension list, or rerun with `--all-filetypes`.
 
-## notes
-this uses `isomorphic-git` for repo traversal and the installed `git` binary for blame, because git already knows how to be git.
+## details
 
-## acknowledgements
-original idea and python implementation by [Erik Bernhardsson](https://github.com/erikbern). code vibed by gpt-5.5.
+the analyzer walks the selected ref with git log, reads trees with git ls-tree and counts runs from git blame --incremental. it reuses blame for unchanged files when the previous sample is the sole parent. a failed blame stops analysis instead of silently counting zero lines.
+
+`--only` and `--ignore` match repository-relative paths with `*`, `?` (one byte), and `**` (across directories). repeat the flag for alternatives. picomatch extensions like braces and character classes aren't supported. blood files are included by default.
+
+the six json files follow the bun version's format. survival histories contain positive counts only. the survival plot treats the end of a history as the end of observation. `--exp-fit` is accepted for compatibility and does not add a fit.
+
+## development
+
+```sh
+blood check
+blood lint
+sh test/cli.sh
+```
+
+run the shell test after building. see [benchmarks](BENCHMARK.md) for the comparison with python and bun.

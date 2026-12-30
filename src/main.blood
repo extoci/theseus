@@ -1,0 +1,105 @@
+namespace theseus
+
+priv struct Error { message: str }
+priv struct Options {
+    action: str = "analyze"
+    inputs: Vec<str> = []
+    branch: str = "master"
+    outdir: str = ".theseus"
+    interval: u64 = 604800
+    procs: u64 = 2
+    cohort: str = "%Y"
+    only: Vec<str> = []
+    ignore: Vec<str> = []
+    whitespace: bool = false
+    all: bool = false
+    quiet: bool = false
+    opt: bool = false
+    outfile: str = ""
+    limit: u64 = 20
+    normalize: bool = false
+    years: f64 = 5.0
+}
+
+priv fn number(value: str) -> u64 fails { Error } {
+    try { std.num.parse_u64(value)? } catch {
+        _ => fail Error { message: "expected a nonnegative integer, got $value" },
+    }
+}
+
+priv fn parse(args: Vec<str>) -> Options fails { Error } {
+    let o = Options { action: args[0].clone() }
+    loop (i: u64 = 1) {
+        if i >= args.len() { break }
+        let flag = args[i]
+        match flag {
+            "--quiet" => o.quiet = true,
+            "--all-filetypes" => o.all = true,
+            "--ignore-whitespace" => o.whitespace = true,
+            "--normalize" => o.normalize = true,
+            "--opt" => o.opt = true,
+            "--exp-fit" => (),
+            _ => {
+                if !flag.starts_with("-") {
+                    o.inputs.push(flag.clone())
+                    continue(i + 1)
+                }
+                if i + 1 >= args.len() { fail Error { message: "missing value for $flag" } }
+                let v = args[i + 1]
+                match flag {
+                    "--branch" => o.branch = v.clone(),
+                    "--outdir" => o.outdir = v.clone(),
+                    "--interval" => o.interval = number(v)?,
+                    "--procs" => o.procs = number(v)?,
+                    "--cohortfm" => o.cohort = v.clone(),
+                    "--only" => o.only.push(v.clone()),
+                    "--ignore" => o.ignore.push(v.clone()),
+                    "--outfile" => o.outfile = v.clone(),
+                    "--max-n" => o.limit = number(v)?,
+                    "--years" => o.years = std.num.parse_f64(v) ?? 0.0,
+                    _ => fail Error { message: "unknown option $flag" },
+                }
+                continue(i + 2)
+            },
+        }
+        continue(i + 1)
+    }
+    if o.inputs.is_empty() || (o.inputs.len() > 1 && o.action != "survival-plot") {
+        fail Error { message: "expected one input (survival-plot accepts several)" }
+    }
+    if o.procs == 0 || o.limit == 0 || !(o.years > 0.0) { fail Error { message: "expected positive workers, series and years" } }
+    o
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.contains("--help") || args.contains("-h") {
+        std.sys.Stdio.write_out("git-of-theseus analyze REPO [--branch REF] [--interval SEC] [--procs N] [--outdir DIR]\n  [--cohortfm FORMAT] [--only GLOB] [--ignore GLOB] [--all-filetypes] [--ignore-whitespace] [--quiet] [--opt]\ngit-of-theseus stack-plot|line-plot JSON [--normalize] [--max-n N] [--outfile SVG]\ngit-of-theseus survival-plot JSON... [--years N] [--outfile SVG]\n")?
+        return
+    }
+    if args.contains("--version") || args.contains("-V") { std.sys.Stdio.write_out("0.1.0\n")?; return }
+    if args.is_empty() { interactive()?; return }
+    let o = parse(args)?
+    match o.action {
+        "analyze" => analyze(o)?,
+        "stack-plot" | "line-plot" | "survival-plot" => plot(o)?,
+        _ => fail Error { message: "unknown command ${o.action}" },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let message = try {
+            run()?
+            return 0
+        } catch {
+            Error { message } => message,
+            std.sys.IoError { path, kind } => "$path: $kind",
+            std.Malformed { at } => "invalid text at byte $at",
+            std.json.Bad { at, expected, .. } => "expected $expected at byte $at",
+        }
+        std.sys.Stdio.eprintln("theseus: $message")
+        1
+    }
+}
