@@ -1,0 +1,57 @@
+namespace theseus
+
+priv fn ask(label: str, fallback: str) -> str needs { std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Error } {
+    std.sys.Stdio.write_out("$label [$fallback] " )?
+    let line = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in_max(mut line, 1)? == 0 { fail Error { message: "cancelled" } }
+        if line.view_of()[line.len()-1] == 10 { break }
+    }
+    let text = line.to_str()?.trim()
+    if text.is_empty() { fallback.clone() } else { text }
+}
+
+priv fn confirm(label: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Error } {
+    let answer = std.text.ascii_lower_str(ask(label, "y/N")?)
+    answer == "yes" || answer == "y"
+}
+
+priv fn interactive() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let choice = ask("1 Analyze   2 Stack   3 Lines   4 Survival\nChoose", "1")?
+    if choice == "1" {
+        let args: Vec<str> = ["analyze", ask("Repository", ".")?, "--outdir", ask("Output directory", ".theseus")?,
+            "--branch", ask("Branch/ref", "HEAD")?, "--interval", ask("Seconds between samples", "604800")?,
+            "--procs", ask("Parallel blame jobs", "2")?]
+        if confirm("Include all file types?")? { args.push("--all-filetypes") }
+        if confirm("Ignore whitespace?")? { args.push("--ignore-whitespace") }
+        let o = parse(args)?
+        analyze(o)?
+        let plots = ask("Plots (1 stack, 2 author shares, 3 survival, 0 none)", "1")?
+        let dir = o.outdir
+        if plots.contains("1") { plot(Options { action: "stack-plot", inputs: ["$dir/cohorts.json"], outfile: "$dir/stack_plot.svg" })? }
+        if plots.contains("2") { plot(Options { action: "line-plot", inputs: ["$dir/authors.json"], normalize: true, outfile: "$dir/authors_plot.svg" })? }
+        if plots.contains("3") { plot(Options { action: "survival-plot", inputs: ["$dir/survival.json"], outfile: "$dir/survival_plot.svg" })? }
+        return
+    }
+    let kind = match choice {
+        "2" => "stack", "3" => "line", "4" => "survival",
+        _ => fail Error { message: "invalid choice" },
+    }
+    let source = if choice == "2" { "cohorts" } else if choice == "3" { "authors" } else { "survival" }
+    let input = ask("Input JSON", ".theseus/$source.json")?
+    let args: Vec<str> = ["$kind-plot"]
+    for path in input.split(",") { args.push(path.trim()) }
+    args.push("--outfile")
+    args.push(ask("Output SVG", ".theseus/${kind}_plot.svg")?)
+    if choice == "4" {
+        args.push("--years")
+        args.push(ask("Years", "5")?)
+    } else {
+        args.push("--max-n")
+        args.push(ask("Maximum series", "20")?)
+        if confirm("Normalize to 100%?")? { args.push("--normalize") }
+    }
+    plot(parse(args)?)?
+}

@@ -1,0 +1,197 @@
+namespace theseus
+
+priv struct Chart {
+    title: str
+    unit: str
+    left: str = ""
+    right: str = ""
+    max: f64 = 100.0
+    body: str = ""
+    labels: Vec<str> = []
+}
+
+priv fn escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn color(i: u64) -> str { "hsl(${(209 + i * 137) % 360},62%,45%)" }
+
+priv fn point(x: f64, y: f64) -> str {
+    let a = std.text.fmt_f64_fixed(90.0 + x * 830.0, 2)
+    let b = std.text.fmt_f64_fixed(650.0 - y * 570.0, 2)
+    "$a,$b "
+}
+
+priv fn draw(mut chart: Chart, points: str, stack: bool, index: u64) {
+    let ink = color(index)
+    if stack {
+        chart.body.push("<polygon fill='$ink' points='$points'/>")
+    } else {
+        chart.body.push("<polyline fill='none' stroke='$ink' stroke-width='3' stroke-linecap='round' points='$points'/>")
+    }
+}
+
+priv fn render(c: Chart) -> str {
+    let height = std.num.max(730u64, 130 + c.labels.len() * 24)
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1260' height='$height' viewBox='0 0 1260 $height'>\n"
+    svg.push("<rect width='100%' height='100%' fill='white'/><g font-family='system-ui,sans-serif' font-size='14' fill='#263243'>")
+    svg.push("<text x='90' y='42' font-size='24' font-weight='600'>${c.title}</text>")
+    svg.push("<text x='920' y='42' text-anchor='end'>${c.unit}</text>")
+    for i in 0..6 {
+        let y = 650 - i * 114
+        let tick = std.text.fmt_f64_fixed(c.max * i.to_f64() / 5.0, 1)
+        svg.push("<path d='M90 $y H920' stroke='#dae0e6'/><text x='80' y='${y+5}' text-anchor='end'>$tick</text>")
+    }
+    svg.push(c.body)
+    svg.push("<text x='90' y='681'>${escape(c.left)}</text><text x='920' y='681' text-anchor='end'>${escape(c.right)}</text>")
+    for i in 0..c.labels.len() {
+        let y = 96 + i * 24
+        let name = if c.labels[i].is_empty() { "/" } else { c.labels[i].clone() }
+        let end = name.floor_char_boundary(std.num.min(32u64, name.len()))
+        let short = name[0..end].clone()
+        svg.push("<rect x='946' y='${y-12}' width='13' height='13' fill='${color(i)}'/><text x='968' y='$y'><title>${escape(name)}</title>${escape(short)}</text>")
+    }
+    svg.push("</g></svg>\n")
+    svg
+}
+
+priv fn series_chart(data: Series, o: Options) -> Chart fails { Error } {
+    let n = data.ts.len()
+    let stack = o.action == "stack-plot"
+    if n == 0 || data.y.len() != data.labels.len() { fail Error { message: "invalid series dimensions" } }
+    let order: Vec<u64> = []
+    let peaks: Vec<u64> = []
+    for i in 0..data.y.len() {
+        if data.y[i].len() != n { fail Error { message: "invalid row length" } }
+        let peak: u64 = 0
+        for v in data.y[i] { peak = std.num.max(peak, v) }
+        peaks.push(peak)
+        order.push(i)
+    }
+    order.sort_by_key(|i| std.u64.MAX - peaks[i])
+    let keep = std.num.min(order.len(), o.limit)
+    let top = order.slice(0, keep)
+    top.sort()
+    let kind = if stack { "stack" } else { "line" }
+    let chart = Chart {
+        title: "Git of Theseus $kind plot",
+        unit: if o.normalize { "Share of lines (%)" } else { "Lines of code" },
+        left: data.ts[0].split("T")[0].clone(), right: data.ts[n-1].split("T")[0].clone(),
+        max: if o.normalize { 100.0 } else { 1.0 },
+    }
+    let rows: Vec<Vec<f64>> = []
+    for i in top {
+        chart.labels.push(data.labels[i].clone())
+        let row: Vec<f64> = []
+        for v in data.y[i] { row.push(v.to_f64()) }
+        rows.push(row)
+    }
+    if stack && keep < order.len() {
+        let rest = Vec.filled<f64>(n, 0.0)
+        for k in keep..order.len() {
+            for j in 0..n { rest[j] = rest[j] + data.y[order[k]][j].to_f64() }
+        }
+        chart.labels.push("other")
+        rows.push(rest)
+    }
+    let totals = Vec.filled<f64>(n, 0.0)
+    for row in rows {
+        for j in 0..n {
+            totals[j] = totals[j] + row[j]
+            if !o.normalize { chart.max = std.num.max(chart.max, if stack { totals[j] } else { row[j] }) }
+        }
+    }
+    let base = Vec.filled<f64>(n, 0.0)
+    for i in 0..rows.len() {
+        let points = ""
+        let lower = ""
+        let width = std.num.max(2u64, n)
+        for j in 0..width {
+            let k = std.num.min(j,n-1)
+            let x = j.to_f64() / (width-1).to_f64()
+            let scale = if o.normalize { std.num.max(1.0, totals[k]) } else { chart.max }
+            points.push(point(x, base[k] + rows[i][k] / scale))
+            if stack {
+                let b = std.num.min(width-1-j,n-1)
+                lower.push(point(1.0-x, base[b]))
+            }
+        }
+        if stack {
+            points.push(lower)
+            for k in 0..n {
+                let scale = if o.normalize { std.num.max(1.0, totals[k]) } else { chart.max }
+                base[k] = base[k] + rows[i][k] / scale
+            }
+        }
+        draw(mut chart, points, stack, i)
+    }
+    chart
+}
+
+@derive(Copy)
+priv struct Delta { change: f64 = 0.0, retired: f64 = 0.0 }
+
+priv fn survival(raw: str, years: f64) -> str fails { std.json.Bad, Error } {
+    let histories = std.json.decode<Map<str,Vec<Vec<u64>>>>(raw)?
+    let events = Map.new<u64,Delta>()
+    let total = 0.0
+    for key in histories.keys_view() {
+        let .Some(history) = histories.get_view(key) else { continue }
+        if history.is_empty() { continue }
+        let start: u64 = 0
+        let last = 0.0
+        for i in 0..history.len() {
+            let pair = history[i]
+            if pair.len() != 2 || pair[0] < start { fail Error { message: "invalid survival history" } }
+            let count = pair[1].to_f64()
+            if i == 0 {
+                start = pair[0]
+                total = total + count
+                last = count
+            }
+            let age = pair[0] - start
+            let e = events.get(age) ?? Delta {}
+            e.change = e.change + count - last
+            if i + 1 == history.len() { e.retired = e.retired + count }
+            events.insert(age, e)
+            last = count
+        }
+    }
+    let ages = events.keys_view().to_vec()
+    ages.sort()
+    let p = 1.0
+    let points = ""
+    for age in ages {
+        let x = age.to_f64() / 31557600.0 / years
+        if x > 1.0 { points.push(point(1.0, p)); break }
+        let e = events.get(age) ?? Delta {}
+        points.push(point(x,p))
+        if total > 0.0 { p = p * (1.0 + e.change / total) }
+        total = total + e.change - e.retired
+        points.push(point(x,p))
+    }
+    points
+}
+
+priv fn plot(o: Options) needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let chart = Chart { title: "Percentage of lines still present", unit: "%", left: "0", right: "${o.years} years" }
+    if o.action == "survival-plot" {
+        for i in 0..o.inputs.len() {
+            let path = o.inputs[i]
+            let points = survival(std.sys.Fs.read_text(path)?, o.years)?
+            let parent = std.path.parent(path) ?? "."
+            chart.labels.push(std.path.file_name(parent) ?? path.clone())
+            draw(mut chart, points, false, i)
+        }
+    } else {
+        let raw = std.sys.Fs.read_text(o.inputs[0])?
+        chart = series_chart(std.json.decode<Series>(raw)?, o)?
+    }
+    let name = if o.action == "survival-plot" { "survival_plot" } else { o.action.clone() }
+    let out = if o.outfile.is_empty() { ".theseus/$name.svg" } else { o.outfile.clone() }
+    let dir = std.path.parent(out) ?? "."
+    if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.Fs.write_atomic(out, render(chart))?
+    if !o.quiet { std.sys.Stdio.write_out("Writing output to $out\n")? }
+}
